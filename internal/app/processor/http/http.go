@@ -8,14 +8,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/mux"
-	"github.com/rs/zerolog/log"
-
 	"github.com/Dopesonic/worker-service/internal/app/config/section"
 	"github.com/Dopesonic/worker-service/internal/app/processor"
 	"github.com/Dopesonic/worker-service/internal/app/util"
 	"github.com/Dopesonic/worker-service/internal/pkg/http/httph"
 	"github.com/Dopesonic/worker-service/internal/pkg/http/mzerolog"
+	"github.com/gorilla/mux"
+	"github.com/rs/zerolog/log"
 )
 
 // httpProc — HTTP сервер, реализующий интерфейс processor.Processor.
