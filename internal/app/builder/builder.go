@@ -17,6 +17,7 @@ import (
 	eprocessor "github.com/Dopesonic/worker-service/internal/app/processor/event"
 	rprocessor "github.com/Dopesonic/worker-service/internal/app/processor/http"
 	mmonitor "github.com/Dopesonic/worker-service/internal/app/processor/monitor"
+	rcredis "github.com/Dopesonic/worker-service/internal/app/repository/conn/redis"
 	"github.com/Dopesonic/worker-service/internal/app/util"
 	"github.com/Dopesonic/worker-service/internal/pkg/broker"
 	"github.com/Dopesonic/worker-service/internal/pkg/broker/codec"
@@ -43,6 +44,8 @@ type Builder struct {
 
 	// Kafka-клиент (общий producer + фабрика consumer groups)
 	kafkaClient *broker.KafkaClient
+
+	connRedis *rcredis.Client
 
 	busOrderCreated broker.Bus[entity.EventOrderCreated]
 	// TODO: добавить зависимости по мере появления (repositories, services, handlers, monitors).
@@ -92,6 +95,21 @@ func (b *Builder) buildConfig(args config.LoadArgs, injectors []func(c *config.C
 			injector(&config.Root)
 		}
 	}
+}
+
+////////////////////////////////////////////////////////////////////////////////
+///// CONNECTIONS //////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////////
+
+func (b *Builder) BuildConnRedis() {
+	b.exec(func(b *Builder) {
+		conn, err := rcredis.NewClient(b.ctx, config.Root.Repository.Redis)
+		if err != nil {
+			b.err = fmt.Errorf("could not connect to redis: %w", err)
+			return
+		}
+		b.connRedis = conn
+	})
 }
 
 ////////////////////////////////////////////////////////////////////////////////
