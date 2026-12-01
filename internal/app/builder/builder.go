@@ -10,18 +10,21 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/rs/zerolog/log"
-	"github.com/urfave/cli/v2"
-	"go.opentelemetry.io/contrib/instrumentation/github.com/gorilla/mux/otelmux"
-
 	"github.com/Dopesonic/worker-service/internal/app/config"
+	"github.com/Dopesonic/worker-service/internal/app/entity"
+	eorder "github.com/Dopesonic/worker-service/internal/app/handler/event/order"
 	"github.com/Dopesonic/worker-service/internal/app/processor"
+	eprocessor "github.com/Dopesonic/worker-service/internal/app/processor/event"
 	rprocessor "github.com/Dopesonic/worker-service/internal/app/processor/http"
 	mmonitor "github.com/Dopesonic/worker-service/internal/app/processor/monitor"
 	"github.com/Dopesonic/worker-service/internal/app/util"
 	"github.com/Dopesonic/worker-service/internal/pkg/broker"
+	"github.com/Dopesonic/worker-service/internal/pkg/broker/codec"
 	"github.com/Dopesonic/worker-service/internal/pkg/constant"
 	"github.com/Dopesonic/worker-service/internal/pkg/http/httph"
+	"github.com/rs/zerolog/log"
+	"github.com/urfave/cli/v2"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/gorilla/mux/otelmux"
 )
 
 // Builder — структура для сборки зависимостей приложения.
@@ -41,6 +44,7 @@ type Builder struct {
 	// Kafka-клиент (общий producer + фабрика consumer groups)
 	kafkaClient *broker.KafkaClient
 
+	busOrderCreated broker.Bus[entity.EventOrderCreated]
 	// TODO: добавить зависимости по мере появления (repositories, services, handlers, monitors).
 }
 
@@ -121,6 +125,31 @@ func (b *Builder) BuildBrokerKafka() {
 			processor.WatchForShutdown(ctx, wg, util.CloserFunc(client.Close))
 		}))
 	})
+}
+
+func (b *Builder) BuildConsumerOrderCreated() {
+	b.exec(func(b *Builder) {
+		cfg := config.Root.Broker.Kafka
+
+		topic := cfg.ModelOrder.Created.Topic
+		group := broker.Coalesce(cfg.ModelOrder.Created.ConsumerGroup, cfg.ConsumerGroup)
+
+		bus, err := broker.NewBus[entity.EventOrderCreated](
+			b.kafkaClient,
+			codec.NewCodecJson[entity.EventOrderCreated](),
+			topic,
+			group,
+		)
+		if err != nil {
+			b.err = err
+			return
+		}
+
+		b.busOrderCreated = bus
+
+		handler := eorder.NewHandler()
+		b.processors = append(b.processors, eprocessor.NewOrderCreatedEventsCatcher(handler, bus))
+	}, b.kafkaClient)
 }
 
 ////////////////////////////////////////////////////////////////////////////////
