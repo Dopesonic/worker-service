@@ -214,7 +214,7 @@ func (b *Builder) BuildConsumerOrderCreated() {
 
 		handler := eorder.NewHandler(b.deliveryService, b.busOrderDeliveryCalculated)
 		b.processors = append(b.processors, eprocessor.NewOrderCreatedEventsCatcher(handler, bus))
-	}, b.kafkaClient)
+	}, b.kafkaClient, b.deliveryService, b.busOrderDeliveryCalculated)
 }
 
 func (b *Builder) BuildBusOrderDeliveryCalculated() {
