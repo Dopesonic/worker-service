@@ -23,6 +23,7 @@ import (
 	rcurrency "github.com/Dopesonic/worker-service/internal/app/repository/currency"
 	"github.com/Dopesonic/worker-service/internal/app/service"
 	scurrency "github.com/Dopesonic/worker-service/internal/app/service/currency"
+	sdelivery "github.com/Dopesonic/worker-service/internal/app/service/delivery"
 	"github.com/Dopesonic/worker-service/internal/app/util"
 	"github.com/Dopesonic/worker-service/internal/pkg/broker"
 	"github.com/Dopesonic/worker-service/internal/pkg/broker/codec"
@@ -47,19 +48,17 @@ type Builder struct {
 	// HTTP middleware (OpenTelemetry, NewRelic, и др.)
 	middlewares []httph.Middleware
 
-	// Kafka-клиент (общий producer + фабрика consumer groups)
 	kafkaClient *broker.KafkaClient
-
-	connRedis *rcredis.Client
-
+	connRedis   *rcredis.Client
 	clientFixer *fixer.Client
 
 	repoCurrencyRate repository.CurrencyRate
 
 	currencyService service.Currency
+	deliveryService service.Delivery
 
-	busOrderCreated broker.Bus[entity.EventOrderCreated]
-	// TODO: добавить зависимости по мере появления (repositories, services, handlers, monitors).
+	busOrderCreated            broker.Bus[entity.EventOrderCreated]
+	busOrderDeliveryCalculated broker.Bus[entity.EventOrderDeliveryCalculated]
 }
 
 // NewBuilder создаёт новый Builder и настраивает обработку сигналов OS.
@@ -154,6 +153,12 @@ func (b *Builder) BuildServiceCurrency() {
 	}, b.clientFixer, b.repoCurrencyRate)
 }
 
+func (b *Builder) BuildServiceDelivery() {
+	b.exec(func(b *Builder) {
+		b.deliveryService = sdelivery.NewService(b.currencyService)
+	}, b.currencyService)
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 ///// HANDLERS /////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////////////
@@ -207,8 +212,27 @@ func (b *Builder) BuildConsumerOrderCreated() {
 
 		b.busOrderCreated = bus
 
-		handler := eorder.NewHandler()
+		handler := eorder.NewHandler(b.deliveryService, b.busOrderDeliveryCalculated)
 		b.processors = append(b.processors, eprocessor.NewOrderCreatedEventsCatcher(handler, bus))
+	}, b.kafkaClient, b.deliveryService, b.busOrderDeliveryCalculated)
+}
+
+func (b *Builder) BuildBusOrderDeliveryCalculated() {
+	b.exec(func(b *Builder) {
+		cfg := config.Root.Broker.Kafka
+
+		bus, err := broker.NewBus[entity.EventOrderDeliveryCalculated](
+			b.kafkaClient,
+			codec.NewCodecJson[entity.EventOrderDeliveryCalculated](),
+			cfg.ModelOrder.DeliveryCalculated.Topic,
+			cfg.ConsumerGroup,
+		)
+		if err != nil {
+			b.err = err
+			return
+		}
+
+		b.busOrderDeliveryCalculated = bus
 	}, b.kafkaClient)
 }
 
@@ -286,10 +310,6 @@ func (b *Builder) waitForSignal(sig chan os.Signal, cancelFunc func()) {
 	cancelFunc()
 }
 
-// exec выполняет callback только если:
-// - нет предыдущих ошибок
-// - контекст не отменён
-// - все requiredArgs не nil/zero
 func (b *Builder) exec(cb func(b *Builder), requiredArgs ...any) {
 	if b.err != nil || b.ctx.Err() != nil {
 		return
